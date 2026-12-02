@@ -54,6 +54,7 @@ public class ReserbaService {
 
     private static final Pattern ID_PATTERN = Pattern.compile("^\\d{3}-\\d{5}$");
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final Pattern PHONE_FORMAT = Pattern.compile("^\\+?[0-9](?:[0-9\\s().-]*[0-9])?$");
 
     private final List<User> users = new ArrayList<>();
     private final List<Room> rooms = new ArrayList<>();
@@ -227,6 +228,21 @@ public class ReserbaService {
 
     private static String clean(String s) {
         return s == null ? "" : s.trim();
+    }
+
+    /** Only the optional contact number is user-editable; identity and verification fields stay unchanged. */
+    public synchronized User updateProfile(User authenticatedUser, Requests.ProfileUpdate request) {
+        if (request == null) throw ApiException.badRequest("Profile details are required.");
+        String phoneNumber = clean(request.phoneNumber());
+        int digits = phoneNumber.replaceAll("\\D", "").length();
+        if (!phoneNumber.isEmpty() && (!PHONE_FORMAT.matcher(phoneNumber).matches() || digits < 7 || digits > 15)) {
+            throw ApiException.badRequest("Enter a phone number with 7 to 15 digits; spaces, +, parentheses and hyphens are allowed.");
+        }
+
+        User profile = findUser(authenticatedUser.uid);
+        if (profile == null) throw ApiException.notFound("Profile not found.");
+        profile.phoneNumber = phoneNumber;
+        return profile;
     }
 
     // ---------------------------------------------------- accounts (admin, FR-11)

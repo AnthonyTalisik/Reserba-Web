@@ -4,6 +4,7 @@ import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -43,6 +44,11 @@ public class AuthController {
     @GetMapping("/me")
     public UserDto me(@RequestAttribute("user") User user) {
         return UserDto.of(user);
+    }
+
+    @PatchMapping("/me")
+    public UserDto updateMe(@RequestAttribute("user") User user, @RequestBody Requests.ProfileUpdate body) {
+        return UserDto.of(service.updateProfile(user, body));
     }
 
 }

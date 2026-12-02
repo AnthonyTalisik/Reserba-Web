@@ -9,6 +9,8 @@ public final class Requests {
     public record Register(String firstName, String middleName, String lastName, String idNumber,
                            String organization, String role) { }
 
+    public record ProfileUpdate(String phoneNumber) { }
+
     public record ReservationBody(String roomId, String date, String startTime, String endTime,
                                   Integer attendees, String purpose, String organization,
                                   List<String> equipment) { }
