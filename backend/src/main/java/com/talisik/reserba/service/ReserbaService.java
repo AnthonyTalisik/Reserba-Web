@@ -345,12 +345,14 @@ public class ReserbaService {
     }
 
     // ------------------------------------------------------ request validation
-    private long pendingCount(String userId) {
-        return reservations.stream().filter(r -> r.requesterId.equals(userId) && "PENDING".equals(r.status)).count();
+    private long pendingCount(String userId, String excludeReservationId) {
+        return reservations.stream().filter(r -> r.requesterId.equals(userId) && "PENDING".equals(r.status)
+                && !r.reservationId.equals(excludeReservationId)).count();
     }
 
     /** BR-02, 03, 04, 05, 10, 11, 12. Throws a 400 with the message the form should show. */
-    private void validate(Room room, Requests.ReservationBody b, String userId) {
+    private void validate(Room room, Requests.ReservationBody b, String userId, String excludeReservationId) {
+        if (b == null) throw ApiException.badRequest("Reservation details are required.");
         if (!room.isActive) throw ApiException.badRequest("This room is inactive and cannot be requested.");
         long s = toMillis(b.date(), b.startTime());
         long e = toMillis(b.date(), b.endTime());
@@ -380,7 +382,7 @@ public class ReserbaService {
             throw ApiException.badRequest("Attendees exceed the room capacity (" + room.capacity + ").");
         }
         if (clean(b.purpose()).length() < 10) throw ApiException.badRequest("Purpose must be at least 10 characters.");
-        if (pendingCount(userId) >= MAX_PENDING) {
+        if (pendingCount(userId, excludeReservationId) >= MAX_PENDING) {
             throw ApiException.badRequest("You already have " + MAX_PENDING
                     + " pending requests. Wait for a decision or cancel one.");
         }
@@ -388,9 +390,26 @@ public class ReserbaService {
 
     /** Live conflict check for the request form (never throws for rule problems: returns ok=false + message). */
     public synchronized CheckResult check(User user, Requests.ReservationBody b) {
+        return check(user, b, null);
+    }
+
+    public synchronized CheckResult check(User user, Requests.ReservationBody b, String excludeReservationId) {
+        requireRequesterRole(user);
+        if (b == null) throw ApiException.badRequest("Reservation details are required.");
+        if (excludeReservationId != null && !excludeReservationId.isBlank()) {
+            Reservation existing = reservation(excludeReservationId);
+            if (!existing.requesterId.equals(user.uid)) {
+                throw ApiException.forbidden("You can only check changes to your own reservation requests.");
+            }
+            if (!"PENDING".equals(existing.status)) {
+                throw ApiException.conflict("Only pending reservation requests can be edited.");
+            }
+        } else {
+            excludeReservationId = null;
+        }
         Room room = room(b.roomId());
         try {
-            validate(room, b, user.uid);
+            validate(room, b, user.uid, excludeReservationId);
         } catch (ApiException e) {
             return new CheckResult(false, e.getMessage(), null, List.of());
         }
@@ -417,8 +436,10 @@ public class ReserbaService {
     }
 
     public synchronized Reservation create(User user, Requests.ReservationBody b) {
+        requireRequesterRole(user);
+        if (b == null) throw ApiException.badRequest("Reservation details are required.");
         Room room = room(b.roomId());
-        validate(room, b, user.uid);
+        validate(room, b, user.uid, null);
         CheckResult c = conflictResult(room, b);
         if (!c.ok()) throw ApiException.conflict(c.message());
 
@@ -446,6 +467,44 @@ public class ReserbaService {
         adminIds().forEach(a -> pushNotice(a, "New reservation request",
                 user.fullName() + " requested " + room.name + " on " + formatDate(r.date) + ".", r.reservationId));
         return r;
+    }
+
+    /** Updates a request without changing its identity, owner, status, or creation time. */
+    public synchronized Reservation updatePending(String id, User user, Requests.ReservationBody b) {
+        requireRequesterRole(user);
+        if (b == null) throw ApiException.badRequest("Reservation details are required.");
+        Reservation reservation = reservation(id);
+        if (!reservation.requesterId.equals(user.uid)) {
+            throw ApiException.forbidden("You can only edit your own reservation requests.");
+        }
+        if (!"PENDING".equals(reservation.status)) {
+            throw ApiException.conflict("Only pending reservation requests can be edited.");
+        }
+
+        Room room = room(b.roomId());
+        validate(room, b, user.uid, id);
+        CheckResult result = conflictResult(room, b);
+        if (!result.ok()) throw ApiException.conflict(result.message());
+
+        reservation.roomId = room.roomId;
+        reservation.roomName = room.name;
+        reservation.organization = clean(b.organization()).isEmpty() ? user.organization : b.organization().trim();
+        reservation.date = b.date();
+        reservation.startTime = b.startTime();
+        reservation.endTime = b.endTime();
+        reservation.startMillis = toMillis(b.date(), b.startTime());
+        reservation.endMillis = toMillis(b.date(), b.endTime());
+        reservation.purpose = b.purpose().trim();
+        reservation.equipmentNeeded = b.equipment() == null ? List.of() : List.copyOf(b.equipment());
+        reservation.attendees = b.attendees();
+        reservation.updatedAt = System.currentTimeMillis();
+        return reservation;
+    }
+
+    private void requireRequesterRole(User user) {
+        if (!"STUDENT".equals(user.role) && !"FACULTY".equals(user.role)) {
+            throw ApiException.forbidden("Only student and faculty accounts can request or edit reservations.");
+        }
     }
 
     // ----------------------------------------------------------------- listings
