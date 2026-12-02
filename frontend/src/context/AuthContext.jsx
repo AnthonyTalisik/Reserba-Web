@@ -82,10 +82,20 @@ export function AuthProvider({ children }) {
     }
   }
 
+  async function updateProfile(phoneNumber) {
+    try {
+      const { data } = await api.patch('/auth/me', { phoneNumber })
+      setUser(data)
+      return { user: data, error: null }
+    } catch (error) {
+      return { user: null, error: apiErrorMessage(error) }
+    }
+  }
+
   async function logout() {
     await signOut(auth)
     setUser(null)
   }
 
-  return <AuthContext.Provider value={{ user, loading, login, registerAccount, logout }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ user, loading, login, registerAccount, updateProfile, logout }}>{children}</AuthContext.Provider>
 }

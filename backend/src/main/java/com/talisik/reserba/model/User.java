@@ -7,6 +7,7 @@ public class User {
     public String middleName = "";
     public String lastName;
     public String email;
+    public String phoneNumber = "";
     public String role;          // STUDENT | FACULTY | ADMIN
     public String idNumber;      // 000-00000
     public String organization;
