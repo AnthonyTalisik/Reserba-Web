@@ -7,17 +7,18 @@ import Icon from '../components/Icon.jsx'
 import { SelectField, TextField } from '../components/Fields.jsx'
 import { orgsForRole } from '../data/organizations.js'
 import {
-  MAX_ADVANCE_DAYS, createRequest, findApprovedConflict, findBlockConflict, roomById, suggestRooms, validateRequest,
-} from '../data/mockStore.js'
+  MAX_ADVANCE_DAYS, checkReservation, createRequest, roomById,
+} from '../data/remoteStore.js'
+import { apiErrorMessage } from '../api/client.js'
 import {
-  dateOffset, format12, formatRange, minutesToTime, roundUp30, timeToMinutes, toMillis,
+  dateOffset, format12, minutesToTime, timeToMinutes,
 } from '../utils/time.js'
 
 const EQUIPMENT = ['Projector', 'Whiteboard', 'Microphone']
 
 /** Reservation Request Form: runs the conflict check (BR-01) and offers other free rooms (FR-05). */
 export default function RequestForm() {
-  useStore()
+  const db = useStore()
   const { user } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
@@ -39,7 +40,8 @@ export default function RequestForm() {
   const [conflict, setConflict] = useState(null)
 
   const room = roomById(roomId)
-  if (!room) return <Navigate to="/" replace />
+  if (!room && !db.loaded) return <p className="muted center">Loading rooms…</p>
+  if (!room) return <Navigate to="/rooms" replace />
 
   // BR-02: 30-minute steps inside the room's operating hours.
   const open = timeToMinutes(room.openTime)
@@ -58,45 +60,31 @@ export default function RequestForm() {
     setEquipment((list) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]))
   }
 
-  function showConflict(message, people) {
-    setConflict({ message, suggestions: suggestRooms(room, date, startValue, endValue, people, equipment) })
+  function showConflict(message, suggestions = []) {
+    setConflict({ message, suggestions })
   }
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
     clear()
     const people = attendees === '' ? null : Number(attendees)
 
     if (!organization) return setError('Choose your college or organization from the list.')
-    // BR-02, 03, 04, 05, 10, 11, 12
-    const problem = validateRequest(room, date, startValue, endValue, people, purpose, user.uid)
-    if (problem) return setError(problem)
-
-    const s = toMillis(date, startValue)
-    const en = toMillis(date, endValue)
-
-    // BR-10 blocked dates
-    const block = findBlockConflict(room.roomId, s, en)
-    if (block) return showConflict(`The room is blocked at that time (${block.reason}).`, people)
-
-    // BR-01 overlap + 20-minute gap against approved reservations
-    const clash = findApprovedConflict(room.roomId, s, en)
-    if (clash) {
-      const next = roundUp30(timeToMinutes(clash.endTime) + room.bufferMinutes)
-      const hint = next < close ? ` Earliest start after it: ${format12(minutesToTime(next))}.` : ''
-      return showConflict(
-        `${clash.organization} has this room ${formatRange(clash.startTime, clash.endTime)} ` +
-        `(a ${room.bufferMinutes}-minute gap is kept between reservations).${hint}`,
-        people,
-      )
+    const body = {
+      roomId: room.roomId, date, startTime: startValue, endTime: endValue,
+      attendees: people, purpose, organization, equipment,
     }
+    const checked = await checkReservation(body)
+    if (!checked.ok) return showConflict(checked.message, checked.alternatives || [])
 
-    createRequest({
-      room, user, organization, date, start: startValue, end: endValue,
-      attendees: people, purpose, equipment,
-    })
-    toast('Request sent. The administrator will review it.')
-    navigate('/bookings')
+    try {
+      await createRequest({ room, organization, date, start: startValue, end: endValue,
+        attendees: people, purpose, equipment })
+      toast('Request sent. The administrator will review it.')
+      navigate('/bookings')
+    } catch (failure) {
+      setError(apiErrorMessage(failure))
+    }
   }
 
   function switchRoom(next) {

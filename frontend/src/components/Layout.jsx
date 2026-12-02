@@ -3,7 +3,7 @@ import Icon from './Icon.jsx'
 import Badge from './Badge.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useStore } from '../hooks/useStore.js'
-import { fullName, notificationsFor } from '../data/mockStore.js'
+import { fullName, notificationsFor } from '../data/remoteStore.js'
 
 const REQUESTER_NAV = [
   { to: '/rooms', label: 'Rooms', icon: 'rooms' },

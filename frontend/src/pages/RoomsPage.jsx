@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useStore } from '../hooks/useStore.js'
 import Badge from '../components/Badge.jsx'
-import { availabilityLabel, ROOM_TYPES } from '../data/mockStore.js'
+import { availabilityLabel, ROOM_TYPES } from '../data/remoteStore.js'
 
 const TYPE_CHIPS = [['ALL', 'All'], ['CLASSROOM', 'Classroom'], ['MEETING', 'Meeting room'], ['ACTIVITY', 'Activity space']]
 const CAPACITIES = [[0, 'Any capacity'], [10, '10+ seats'], [30, '30+ seats'], [50, '50+ seats'], [100, '100+ seats']]
@@ -56,7 +56,7 @@ export default function RoomsPage() {
         </button>
       </div>
 
-      {rooms.length === 0 ? (
+      {!db.loaded ? <p className="muted">Loading rooms…</p> : rooms.length === 0 ? (
         <p className="empty">No rooms match your filters.</p>
       ) : (
         <div className="grid-cards">

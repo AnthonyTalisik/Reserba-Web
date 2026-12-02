@@ -1,26 +1,35 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useStore } from '../hooks/useStore.js'
 import Icon from '../components/Icon.jsx'
-import { buildSlots, roomById, ROOM_TYPES } from '../data/mockStore.js'
+import { roomById, ROOM_TYPES } from '../data/remoteStore.js'
+import { api } from '../api/client.js'
 import { dateOffset, dayParts, format12, formatDate, formatRange } from '../utils/time.js'
 
 /** Room Details & Availability: a day timeline of available, pending, taken and blocked slots. */
 export default function RoomDetails() {
-  useStore()
+  const db = useStore()
   const { user } = useAuth()
   const { roomId } = useParams()
   const navigate = useNavigate()
   const [date, setDate] = useState(dateOffset(2)) // first comfortably bookable day (24 h rule)
+  const [slots, setSlots] = useState([])
 
   const room = roomById(roomId)
-  if (!room) return <Navigate to="/" replace />
+  useEffect(() => {
+    let current = true
+    api.get(`/rooms/${roomId}/slots`, { params: { date } })
+      .then(({ data }) => { if (current) setSlots(data) })
+      .catch(() => { if (current) setSlots([]) })
+    return () => { current = false }
+  }, [roomId, date])
+
+  if (!room && !db.loaded) return <p className="muted center">Loading rooms…</p>
+  if (!room) return <Navigate to="/rooms" replace />
 
   const isAdmin = user.role === 'ADMIN'
   const days = Array.from({ length: 15 }, (_, i) => dateOffset(i))
-  const slots = buildSlots(room, date)
-
   return (
     <div>
       <button type="button" className="back-link" onClick={() => navigate(-1)}>

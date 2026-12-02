@@ -16,11 +16,11 @@ import jakarta.servlet.http.HttpServletResponse;
  */
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
-    private final TokenService tokens;
+    private final FirebaseIdentityService identities;
     private final ReserbaService service;
 
-    public AuthInterceptor(TokenService tokens, ReserbaService service) {
-        this.tokens = tokens;
+    public AuthInterceptor(FirebaseIdentityService identities, ReserbaService service) {
+        this.identities = identities;
         this.service = service;
     }
 
@@ -33,10 +33,17 @@ public class AuthInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) return true; // CORS preflight
 
-        String uid = tokens.resolve(bearer(request));
-        User user = uid == null ? null : service.findUser(uid);
-        if (user == null || !"ACTIVE".equals(user.accountStatus)) {
-            throw ApiException.unauthorized("Please log in again.");
+        String uid = identities.verify(bearer(request)).getUid();
+        User user = service.findUser(uid);
+        if (user == null) {
+            throw ApiException.unauthorized("No Reserba profile is linked to this Firebase account.");
+        }
+        if (!"ACTIVE".equals(user.accountStatus)) {
+            if ("PENDING".equals(user.accountStatus)) {
+                throw ApiException.forbidden("Your account is waiting for administrator verification.");
+            }
+            String reason = user.adminRemarks == null || user.adminRemarks.isBlank() ? "" : " Reason: " + user.adminRemarks;
+            throw ApiException.forbidden("Your account is not active." + reason);
         }
         if (request.getRequestURI().startsWith("/api/admin/") && !"ADMIN".equals(user.role)) {
             throw ApiException.forbidden("Administrator access only.");

@@ -1,16 +1,14 @@
 import { useState } from 'react'
-import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
 import { useStore } from '../hooks/useStore.js'
 import Modal from '../components/Modal.jsx'
 import { SelectField, TextField } from '../components/Fields.jsx'
-import { MAX_ROOM_NAME, ROOM_TYPES, addRoom, blockWholeDay, setRoomActive } from '../data/mockStore.js'
+import { MAX_ROOM_NAME, ROOM_TYPES, addRoom, blockWholeDay, setRoomActive } from '../data/remoteStore.js'
 import { dateOffset, formatDate, formatRange } from '../utils/time.js'
 
 /** Manage Rooms & Blocked Dates (Admin) (FR-10). */
 export default function ManageRooms() {
   const db = useStore()
-  const { user } = useAuth()
   const toast = useToast()
   const [adding, setAdding] = useState(false)
   const [blocking, setBlocking] = useState(null)
@@ -38,9 +36,10 @@ export default function ManageRooms() {
                 </div>
               </div>
               <label className="switch">
-                <input type="checkbox" checked={room.isActive} onChange={(e) => {
-                  setRoomActive(room.roomId, e.target.checked)
-                  toast(`${room.name} is now ${e.target.checked ? 'active' : 'inactive'}.`)
+                <input type="checkbox" checked={room.isActive} onChange={async (e) => {
+                  const active = e.target.checked
+                  const error = await setRoomActive(room.roomId, active)
+                  toast(error || `${room.name} is now ${active ? 'active' : 'inactive'}.`)
                 }} />
                 Active
               </label>
@@ -55,7 +54,7 @@ export default function ManageRooms() {
       {adding && <AddRoomDialog onClose={() => setAdding(false)} onAdded={() => toast('Room added.')} />}
       {blocking && (
         <BlockDialog
-          room={blocking} admin={user} onClose={() => setBlocking(null)}
+          room={blocking} onClose={() => setBlocking(null)}
           onBlocked={(date) => toast(`Blocked ${formatDate(date)}. New requests are not allowed that day.`)}
         />
       )}
@@ -70,7 +69,7 @@ function AddRoomDialog({ onClose, onAdded }) {
   const [type, setType] = useState('CLASSROOM')
   const [errors, setErrors] = useState({})
 
-  function submit() {
+  async function submit() {
     const next = {}
     if (!name.trim()) next.name = 'Required'
     else if (name.trim().length > MAX_ROOM_NAME) next.name = `At most ${MAX_ROOM_NAME} characters`
@@ -78,7 +77,8 @@ function AddRoomDialog({ onClose, onAdded }) {
     if (!(Number(capacity) >= 1)) next.capacity = 'Enter a number of at least 1'
     setErrors(next)
     if (Object.keys(next).length) return
-    addRoom({ name: name.trim(), building: building.trim(), type, capacity: Number(capacity) })
+    const error = await addRoom({ name: name.trim(), building: building.trim(), type, capacity: Number(capacity) })
+    if (error) return setErrors((current) => ({ ...current, general: error }))
     onAdded()
     onClose()
   }
@@ -97,19 +97,21 @@ function AddRoomDialog({ onClose, onAdded }) {
       <TextField label="Building" value={building} onChange={(e) => setBuilding(e.target.value)} error={errors.building} />
       <TextField label="Capacity (seats)" type="number" min="1" value={capacity} onChange={(e) => setCapacity(e.target.value)} error={errors.capacity} />
       <SelectField label="Room type" value={type} onChange={(e) => setType(e.target.value)} options={Object.entries(ROOM_TYPES)} />
+      {errors.general && <div className="alert alert-red">{errors.general}</div>}
     </Modal>
   )
 }
 
-function BlockDialog({ room, admin, onClose, onBlocked }) {
+function BlockDialog({ room, onClose, onBlocked }) {
   const [date, setDate] = useState(dateOffset(1))
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
 
-  function submit() {
+  async function submit() {
     if (!date) return setError('Choose a date.')
     if (!reason.trim()) return setError('A reason is required, for example Maintenance.')
-    blockWholeDay(room, date, reason.trim(), admin)
+    const failure = await blockWholeDay(room, date, reason.trim())
+    if (failure) return setError(failure)
     onBlocked(date)
     onClose()
   }
