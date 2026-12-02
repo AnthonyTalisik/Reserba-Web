@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
 import { useStore } from '../hooks/useStore.js'
@@ -14,6 +15,7 @@ const HISTORY = ['REJECTED', 'CANCELLED', 'COMPLETED']
 export default function MyReservations() {
   const db = useStore()
   const { user } = useAuth()
+  const navigate = useNavigate()
   const toast = useToast()
   const [tab, setTab] = useState('PENDING')
   const [now] = useState(() => Date.now())
@@ -47,6 +49,7 @@ export default function MyReservations() {
         <div className="list">
           {list.map((r) => {
             const cancellable = (r.status === 'PENDING' || r.status === 'APPROVED') && now < r.startMillis
+            const editable = r.status === 'PENDING' && now < r.startMillis
             return (
               <div key={r.reservationId} className="card">
                 <StatusBadge status={r.status} />
@@ -56,6 +59,12 @@ export default function MyReservations() {
                 </div>
                 <p style={{ marginTop: 6 }}>{r.purpose}</p>
                 {r.adminRemarks && <p className="muted" style={{ marginTop: 4 }}>Administrator remarks: {r.adminRemarks}</p>}
+                {editable && (
+                  <button type="button" className="btn btn-outline btn-block" style={{ marginTop: 12, minHeight: 44 }}
+                    onClick={() => navigate(`/rooms/${r.roomId}/request?edit=${encodeURIComponent(r.reservationId)}`)}>
+                    Edit request
+                  </button>
+                )}
                 {cancellable && (
                   <button type="button" className="btn btn-danger btn-block" style={{ marginTop: 12, minHeight: 44 }}
                     onClick={() => setToCancel(r)}>

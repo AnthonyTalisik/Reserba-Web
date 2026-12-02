@@ -136,6 +136,14 @@ export async function createRequest({ room, organization, date, start, end, atte
   return data
 }
 
+export async function updateRequest(reservationId, { room, organization, date, start, end, attendees, purpose, equipment }) {
+  const { data } = await api.patch(`/reservations/${reservationId}`, {
+    roomId: room.roomId, date, startTime: start, endTime: end, attendees, purpose, organization, equipment,
+  })
+  await refreshStore()
+  return data
+}
+
 export async function approve(reservationId, remarks = '') {
   return save('post', `/admin/reservations/${reservationId}/approve`, { remarks })
 }
@@ -169,9 +177,11 @@ export async function markAllRead() {
   return save('post', '/notifications/read-all', {})
 }
 
-export async function checkReservation(body) {
+export async function checkReservation(body, excludeReservationId = null) {
   try {
-    const { data } = await api.post('/reservations/check', body)
+    const { data } = await api.post('/reservations/check', body, {
+      params: excludeReservationId ? { excludeReservationId } : {},
+    })
     return data
   } catch (error) {
     return { ok: false, message: apiErrorMessage(error), alternatives: [] }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
@@ -7,7 +7,7 @@ import Icon from '../components/Icon.jsx'
 import { SelectField, TextField } from '../components/Fields.jsx'
 import { orgsForRole } from '../data/organizations.js'
 import {
-  MAX_ADVANCE_DAYS, checkReservation, createRequest, roomById,
+  MAX_ADVANCE_DAYS, checkReservation, createRequest, roomById, updateRequest,
 } from '../data/remoteStore.js'
 import { apiErrorMessage } from '../api/client.js'
 import {
@@ -24,6 +24,8 @@ export default function RequestForm() {
   const navigate = useNavigate()
   const { roomId: routeRoomId } = useParams()
   const [params] = useSearchParams()
+  const editId = params.get('edit')
+  const editing = editId ? db.reservations.find((item) => item.reservationId === editId) : null
 
   const orgOptions = orgsForRole(user.role)
   const [roomId, setRoomId] = useState(routeRoomId)
@@ -39,7 +41,23 @@ export default function RequestForm() {
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(null)
 
+  useEffect(() => {
+    if (!editing) return
+    setRoomId(editing.roomId)
+    setDate(editing.date)
+    setStart(editing.startTime)
+    setEnd(editing.endTime)
+    setAttendees(String(editing.attendees))
+    setPurpose(editing.purpose)
+    setOrganization(editing.organization)
+    setEquipment(editing.equipmentNeeded || [])
+  }, [editing])
+
   const room = roomById(roomId)
+  if (editId && !db.loaded) return <p className="muted center">Loading reservation...</p>
+  if (editId && (!editing || editing.requesterId !== user.uid || editing.status !== 'PENDING')) {
+    return <Navigate to="/bookings" replace />
+  }
   if (!room && !db.loaded) return <p className="muted center">Loading rooms…</p>
   if (!room) return <Navigate to="/rooms" replace />
 
@@ -74,13 +92,19 @@ export default function RequestForm() {
       roomId: room.roomId, date, startTime: startValue, endTime: endValue,
       attendees: people, purpose, organization, equipment,
     }
-    const checked = await checkReservation(body)
+    const checked = await checkReservation(body, editing?.reservationId)
     if (!checked.ok) return showConflict(checked.message, checked.alternatives || [])
 
     try {
-      await createRequest({ room, organization, date, start: startValue, end: endValue,
-        attendees: people, purpose, equipment })
-      toast('Request sent. The administrator will review it.')
+      const request = { room, organization, date, start: startValue, end: endValue,
+        attendees: people, purpose, equipment }
+      if (editing) {
+        await updateRequest(editing.reservationId, request)
+        toast('Reservation request updated.')
+      } else {
+        await createRequest(request)
+        toast('Request sent. The administrator will review it.')
+      }
       navigate('/bookings')
     } catch (failure) {
       setError(apiErrorMessage(failure))
@@ -98,7 +122,7 @@ export default function RequestForm() {
       <button type="button" className="back-link" onClick={() => navigate(-1)}>
         <Icon name="back" size={18} /> Back
       </button>
-      <h1>Request a room</h1>
+      <h1>{editing ? 'Edit reservation request' : 'Request a room'}</h1>
       <p className="muted" style={{ marginTop: 2 }}>
         {room.name}  •  {room.building}{room.floor ? `, ${room.floor}` : ''}
       </p>
@@ -174,7 +198,7 @@ export default function RequestForm() {
         {error && <div className="alert alert-red">{error}</div>}
 
         <button type="submit" className="btn btn-primary btn-block" style={{ marginTop: 18 }} disabled={!timesOk}>
-          Send request
+          {editing ? 'Save changes' : 'Send request'}
         </button>
         <p className="muted center" style={{ marginTop: 8 }}>
           Requests are checked against approved bookings, then reviewed by the administrator.
