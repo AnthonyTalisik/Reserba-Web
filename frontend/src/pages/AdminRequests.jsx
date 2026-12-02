@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
 import { useStore } from '../hooks/useStore.js'
 import Badge, { StatusBadge } from '../components/Badge.jsx'
 import ReasonDialog from '../components/ReasonDialog.jsx'
-import { overlappingPending, reject } from '../data/mockStore.js'
+import { overlappingPending, reject } from '../data/remoteStore.js'
 import { REJECT_REQUEST } from '../data/remarkSuggestions.js'
 import { dateOffset, formatDate, formatRange } from '../utils/time.js'
 
@@ -14,7 +13,6 @@ const STATUS_CHIPS = [['PENDING', 'Pending'], ['APPROVED', 'Approved'], ['ALL', 
 /** Pending Requests (Admin): queue with room / date / status filters and overlap flags (FR-06). */
 export default function AdminRequests() {
   const db = useStore()
-  const { user } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
   const [roomId, setRoomId] = useState('')
@@ -33,8 +31,8 @@ export default function AdminRequests() {
       (!today || r.date === todayDate))
     .sort((a, b) => a.startMillis - b.startMillis)
 
-  function doReject(remarks) {
-    const error = reject(rejecting.reservationId, remarks, user)
+  async function doReject(remarks) {
+    const error = await reject(rejecting.reservationId, remarks)
     toast(error || 'Request rejected.')
     setRejecting(null)
   }

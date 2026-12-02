@@ -2,11 +2,20 @@ package com.talisik.reserba.service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
+import com.google.cloud.firestore.CollectionReference;
+import com.google.cloud.firestore.DocumentSnapshot;
+import com.google.cloud.firestore.Firestore;
+import com.google.cloud.firestore.QuerySnapshot;
+import com.google.cloud.firestore.WriteBatch;
 import org.springframework.stereotype.Service;
 
 import com.talisik.reserba.ApiException;
@@ -20,7 +29,6 @@ import com.talisik.reserba.model.Room;
 import com.talisik.reserba.model.RoomView;
 import com.talisik.reserba.model.Slot;
 import com.talisik.reserba.model.User;
-import com.talisik.reserba.security.PasswordHasher;
 import com.talisik.reserba.util.TimeUtil;
 import static com.talisik.reserba.util.TimeUtil.conflicts;
 import static com.talisik.reserba.util.TimeUtil.formatDate;
@@ -30,11 +38,10 @@ import static com.talisik.reserba.util.TimeUtil.overlaps;
 import static com.talisik.reserba.util.TimeUtil.toMillis;
 
 /**
- * All business rules (BR-01 .. BR-15) ported from the React mockStore.js.
- *
- * Data lives in plain lists below. When Firebase arrives, only the list reads/writes in this class
- * need to move to a repository; the rules and the controllers stay the same. Methods are
- * synchronized so two admins approving at once cannot both lock the same slot (BR-01, BR-08).
+ * Application rules (BR-01 .. BR-15). Each request refreshes these working lists from Firestore,
+ * then writes them back before returning. FirestoreSyncInterceptor serializes requests for this
+ * single-server prototype. Production multi-instance deployments should move these operations to
+ * Firestore transactions.
  */
 @Service
 public class ReserbaService {
@@ -53,9 +60,76 @@ public class ReserbaService {
     private final List<Reservation> reservations = new ArrayList<>();
     private final List<Block> blocks = new ArrayList<>();
     private final List<Notice> notices = new ArrayList<>();
+    private final Firestore firestore;
 
-    public ReserbaService() {
-        seed();
+    public ReserbaService(Firestore firestore) {
+        this.firestore = firestore;
+    }
+
+    /** Refresh the single-process working set from Firestore before handling an API request. */
+    public synchronized void reloadFromFirestore() {
+        users.clear();
+        users.addAll(loadCollection("users", User.class));
+        rooms.clear();
+        rooms.addAll(loadCollection("rooms", Room.class));
+        reservations.clear();
+        reservations.addAll(loadCollection("reservations", Reservation.class));
+        blocks.clear();
+        blocks.addAll(loadCollection("blockedDates", Block.class));
+        notices.clear();
+        notices.addAll(loadCollection("notifications", Notice.class));
+        if (rooms.isEmpty()) seedRooms();
+    }
+
+    /** Persist the ERD collections after each API request. */
+    public synchronized void persistToFirestore() {
+        replaceCollection("users", users, u -> u.uid);
+        replaceCollection("rooms", rooms, r -> r.roomId);
+        replaceCollection("reservations", reservations, r -> r.reservationId);
+        replaceCollection("blockedDates", blocks, b -> b.blockId);
+        replaceCollection("notifications", notices, n -> n.notificationId);
+    }
+
+    private <T> List<T> loadCollection(String name, Class<T> type) {
+        try {
+            QuerySnapshot snapshot = firestore.collection(name).get().get(15, TimeUnit.SECONDS);
+            return snapshot.getDocuments().stream().map(doc -> doc.toObject(type))
+                    .filter(java.util.Objects::nonNull).toList();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while loading Firestore collection " + name, e);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not load Firestore collection " + name, e);
+        }
+    }
+
+    private <T> void replaceCollection(String name, List<T> items, Function<T, String> idOf) {
+        try {
+            CollectionReference collection = firestore.collection(name);
+            QuerySnapshot existing = collection.get().get(15, TimeUnit.SECONDS);
+            Set<String> ids = new HashSet<>();
+            items.forEach(item -> ids.add(idOf.apply(item)));
+            WriteBatch batch = firestore.batch();
+            int writes = 0;
+            for (DocumentSnapshot doc : existing.getDocuments()) {
+                if (!ids.contains(doc.getId())) {
+                    batch.delete(doc.getReference());
+                    writes++;
+                }
+            }
+            for (T item : items) {
+                String id = idOf.apply(item);
+                if (id == null || id.isBlank()) throw new IllegalStateException("Firestore document ID is missing in " + name);
+                batch.set(collection.document(id), item);
+                writes++;
+            }
+            if (writes > 0) batch.commit().get(15, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while saving Firestore collection " + name, e);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not save Firestore collection " + name, e);
+        }
     }
 
     private static String newId(String prefix) {
@@ -107,42 +181,22 @@ public class ReserbaService {
         notices.stream().filter(n -> n.userId.equals(user.uid)).forEach(n -> n.isRead = true);
     }
 
-    // ------------------------------------------------------------------- auth (FR-01)
-    public synchronized User login(String email, String password) {
-        if (email == null || email.isBlank() || password == null || password.isEmpty()) {
-            throw ApiException.badRequest("Enter your email and password.");
-        }
-        User u = users.stream().filter(x -> x.email.equalsIgnoreCase(email.trim())).findFirst().orElse(null);
-        if (u == null) throw ApiException.unauthorized("No account found for that email.");
-        if (!PasswordHasher.matches(password, u.passwordHash)) throw ApiException.unauthorized("Incorrect password.");
-        if ("PENDING".equals(u.accountStatus)) {
-            throw ApiException.forbidden("Your account is still waiting for administrator verification.");
-        }
-        if ("REJECTED".equals(u.accountStatus)) {
-            String why = u.adminRemarks.isBlank() ? "" : " Reason: " + u.adminRemarks + ".";
-            throw ApiException.forbidden("Your registration was rejected." + why
-                    + " Please register again with corrected information.");
-        }
-        return u;
-    }
-
+    // ------------------------------------------------------------------- account profiles (FR-01)
     /** BR-12, BR-13, BR-15. The account starts as PENDING until an administrator verifies it. */
-    public synchronized User register(Requests.Register req) {
+    public synchronized User register(Requests.Register req, String uid, String firebaseEmail) {
         String first = clean(req.firstName());
         String last = clean(req.lastName());
         String id = clean(req.idNumber());
-        String mail = clean(req.email());
+        String mail = clean(firebaseEmail);
         String org = clean(req.organization());
         String role = req.role() == null ? "" : req.role().trim().toUpperCase(Locale.ROOT);
 
+        if (uid == null || uid.isBlank() || mail.isBlank()) throw ApiException.unauthorized("Firebase sign-in is required.");
         if (first.isEmpty() || last.isEmpty()) throw ApiException.badRequest("First and last name are required.");
         if ("ADMIN".equals(role)) throw ApiException.forbidden("Administrator accounts cannot be self-registered.");
         if (!role.equals("STUDENT") && !role.equals("FACULTY")) throw ApiException.badRequest("Choose Student or Faculty.");
         if (!ID_PATTERN.matcher(id).matches()) throw ApiException.badRequest("ID number must be in the format 000-00000.");
         if (!EMAIL_PATTERN.matcher(mail).matches()) throw ApiException.badRequest("Enter a valid email address.");
-        if (req.password() == null || req.password().length() < 6) {
-            throw ApiException.badRequest("Password must be at least 6 characters.");
-        }
         if (org.isEmpty()) throw ApiException.badRequest("Choose your organization or department.");
 
         // A rejected account may register again with corrected information.
@@ -156,12 +210,11 @@ public class ReserbaService {
         }
 
         User u = new User();
-        u.uid = newId("u");
+        u.uid = uid;
         u.firstName = first;
         u.middleName = clean(req.middleName());
         u.lastName = last;
         u.email = mail;
-        u.passwordHash = PasswordHasher.hash(req.password());
         u.role = role;
         u.idNumber = id;
         u.organization = org;
@@ -179,6 +232,10 @@ public class ReserbaService {
     // ---------------------------------------------------- accounts (admin, FR-11)
     public synchronized List<User> pendingAccounts() {
         return users.stream().filter(u -> "PENDING".equals(u.accountStatus)).toList();
+    }
+
+    public synchronized List<Block> blocks() {
+        return List.copyOf(blocks);
     }
 
     public synchronized void approveAccount(String uid, User admin) {
@@ -569,60 +626,14 @@ public class ReserbaService {
         return b;
     }
 
-    // -------------------------------------------------------------- seed data
-    private void seed() {
-        addUser("u_admin", "Room", "", "Administrator", "admin@reserba.edu", "admin123", "ADMIN", "ADMIN-001", "Facilities Office", "ACTIVE");
-        addUser("u_student", "Maria", "", "Santos", "student@school.edu", "123456", "STUDENT", "240-00124", "College of Computer Studies", "ACTIVE");
-        addUser("u_faculty", "Prof.", "", "Reyes", "faculty@school.edu", "123456", "FACULTY", "102-00020", "Faculty meeting - department", "ACTIVE");
-        addUser("u_p1", "Juan", "D.", "Cruz", "juan@school.edu", "123456", "STUDENT", "240-00311", "Student Council / Student Government", "PENDING");
-        addUser("u_p2", "Ana", "", "Lopez", "ana@school.edu", "123456", "STUDENT", "231-01180", "College of Computer Studies", "PENDING");
-
+    // ------------------------------------------------------------- initial room catalog
+    private void seedRooms() {
         addSeedRoom("r301", "Room 301 - CCS Lab", "Main Building", "3rd Floor", "CLASSROOM", 40, List.of("Projector", "Whiteboard"), "Computer lab with 40 workstations.");
         addSeedRoom("r302", "Room 302", "Main Building", "3rd Floor", "CLASSROOM", 35, List.of("Projector", "Whiteboard"), "");
         addSeedRoom("r305", "Room 305", "Main Building", "3rd Floor", "CLASSROOM", 45, List.of("Projector", "Whiteboard", "Microphone"), "");
         addSeedRoom("mrA", "Meeting Room A", "Main Building", "2nd Floor", "MEETING", 12, List.of("Projector", "Whiteboard"), "");
         addSeedRoom("mrB", "Meeting Room B", "Annex Building", "1st Floor", "MEETING", 20, List.of("Projector", "Whiteboard"), "");
         addSeedRoom("hall", "Activity Hall", "Student Center", "Ground Floor", "ACTIVITY", 120, List.of("Projector", "Microphone"), "");
-
-        seedRes("s1", "r301", "u_seed", "Student Council", "Student Council / Student Government", 2, "11:00", "13:00", "Officers planning meeting", 30, "APPROVED", "Approved. Please tidy up.");
-        seedRes("s2", "r301", "u_faculty", "Prof. Reyes", "Faculty meeting - department", 2, "14:00", "15:30", "Review session for midterms", 35, "PENDING", "");
-        seedRes("s3", "r301", "u_student", "Maria Santos", "College of Computer Studies", 2, "14:30", "16:00", "General meeting of members", 40, "PENDING", "");
-        seedRes("s4", "mrA", "u_student", "Maria Santos", "College of Computer Studies", 3, "09:00", "10:30", "Officers' weekly sync", 8, "PENDING", "");
-        seedRes("s5", "hall", "u_student", "Maria Santos", "College of Computer Studies", 4, "13:00", "16:00", "Freshmen orientation workshop", 80, "APPROVED", "Approved. Sound check at 12:30.");
-        seedRes("s6", "r302", "u_student", "Maria Santos", "College of Computer Studies", -3, "10:00", "12:00", "Hackathon planning session", 25, "COMPLETED", "");
-        seedRes("s7", "mrB", "u_student", "Maria Santos", "College of Computer Studies", -2, "15:00", "17:00", "Alumni talk preparation", 15, "REJECTED", "Room reserved for a school event.");
-
-        Block b = new Block();
-        b.blockId = "b1";
-        b.roomId = "r302";
-        b.date = TimeUtil.dateOffset(5);
-        b.startTime = "07:00";
-        b.endTime = "21:00";
-        b.reason = "Maintenance";
-        b.createdBy = "u_admin";
-        blocks.add(b);
-
-        pushNotice("u_student", "Reservation approved", "Activity Hall was approved. Remarks: Approved. Sound check at 12:30.", "s5");
-        pushNotice("u_student", "Reservation rejected", "Meeting Room B was rejected. Reason: Room reserved for a school event.", "s7");
-        pushNotice("u_admin", "New reservation request", "Prof. Reyes requested Room 301 - CCS Lab.", "s2");
-        pushNotice("u_admin", "New account to verify", "Juan D. Cruz (240-00311) registered.", "");
-    }
-
-    private void addUser(String uid, String first, String middle, String last, String email, String password,
-                         String role, String idNumber, String org, String status) {
-        User u = new User();
-        u.uid = uid;
-        u.firstName = first;
-        u.middleName = middle;
-        u.lastName = last;
-        u.email = email;
-        u.passwordHash = PasswordHasher.hash(password);
-        u.role = role;
-        u.idNumber = idNumber;
-        u.organization = org;
-        u.accountStatus = status;
-        u.createdAt = System.currentTimeMillis();
-        users.add(u);
     }
 
     private void addSeedRoom(String id, String name, String building, String floor, String type, int capacity,
@@ -639,30 +650,4 @@ public class ReserbaService {
         rooms.add(r);
     }
 
-    private void seedRes(String id, String roomId, String requesterId, String requesterName, String org,
-                         int dayOffset, String start, String end, String purpose, int attendees, String status,
-                         String remarks) {
-        Room room = room(roomId);
-        Reservation r = new Reservation();
-        r.reservationId = id;
-        r.roomId = roomId;
-        r.roomName = room.name;
-        r.requesterId = requesterId;
-        r.requesterName = requesterName;
-        r.organization = org;
-        r.date = TimeUtil.dateOffset(dayOffset);
-        r.startTime = start;
-        r.endTime = end;
-        r.startMillis = toMillis(r.date, start);
-        r.endMillis = toMillis(r.date, end);
-        r.purpose = purpose;
-        r.equipmentNeeded = List.of("Projector");
-        r.attendees = attendees;
-        r.status = status;
-        r.adminRemarks = remarks;
-        r.reviewedBy = "PENDING".equals(status) ? "" : "u_admin";
-        r.createdAt = System.currentTimeMillis();
-        r.updatedAt = r.createdAt;
-        reservations.add(r);
-    }
 }

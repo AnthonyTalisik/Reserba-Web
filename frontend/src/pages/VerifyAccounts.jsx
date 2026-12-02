@@ -1,27 +1,25 @@
 import { useState } from 'react'
-import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
 import { useStore } from '../hooks/useStore.js'
 import Badge from '../components/Badge.jsx'
 import ReasonDialog from '../components/ReasonDialog.jsx'
-import { approveAccount, fullName, pendingAccounts, rejectAccount } from '../data/mockStore.js'
+import { approveAccount, fullName, pendingAccounts, rejectAccount } from '../data/remoteStore.js'
 import { REJECT_ACCOUNT } from '../data/remarkSuggestions.js'
 
 /** Verify Accounts (Admin): approve or reject new registrations after checking the ID (FR-11). */
 export default function VerifyAccounts() {
   useStore()
-  const { user } = useAuth()
   const toast = useToast()
   const [rejecting, setRejecting] = useState(null)
   const list = pendingAccounts()
 
-  function approve(u) {
-    approveAccount(u.uid, user)
-    toast(`${fullName(u)}'s account was approved.`)
+  async function approve(u) {
+    const error = await approveAccount(u.uid)
+    toast(error || `${fullName(u)}'s account was approved.`)
   }
 
-  function reject(remarks) {
-    const error = rejectAccount(rejecting.uid, remarks, user)
+  async function reject(remarks) {
+    const error = await rejectAccount(rejecting.uid, remarks)
     toast(error || `${fullName(rejecting)}'s account was rejected.`)
     setRejecting(null)
   }

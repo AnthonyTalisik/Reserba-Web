@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import Badge from '../components/Badge.jsx'
-import { fullName } from '../data/mockStore.js'
+import { fullName } from '../data/remoteStore.js'
 
 const ROLE_LABEL = {
   STUDENT: 'Student / Organization Representative',

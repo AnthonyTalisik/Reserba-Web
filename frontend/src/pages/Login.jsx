@@ -5,7 +5,7 @@ import { homeFor } from '../context/routes.js'
 import { PasswordField, TextField } from '../components/Fields.jsx'
 
 export default function Login() {
-  const { user, login } = useAuth()
+  const { user, loading, login } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [email, setEmail] = useState('')
@@ -14,9 +14,10 @@ export default function Login() {
   const [error, setError] = useState('')
   const notice = location.state?.notice
 
+  if (loading) return <p className="muted center">Checking your account…</p>
   if (user) return <Navigate to={homeFor(user)} replace />
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
     setError('')
     const next = {}
@@ -25,7 +26,7 @@ export default function Login() {
     setErrors(next)
     if (Object.keys(next).length) return
 
-    const result = login(email, password)
+    const result = await login(email, password)
     if (!result.user) return setError(result.error)
     navigate(homeFor(result.user), { replace: true })
   }
@@ -62,12 +63,7 @@ export default function Login() {
       </form>
 
       <p className="auth-foot">New here? <Link to="/register">Create an account</Link></p>
-      <p className="auth-demo">
-        Demo accounts (mock data)<br />
-        student@school.edu / 123456<br />
-        faculty@school.edu / 123456<br />
-        admin@reserba.edu / admin123
-      </p>
+      <p className="auth-demo">Sign in with an account registered in Firebase Authentication.</p>
     </div>
   )
 }

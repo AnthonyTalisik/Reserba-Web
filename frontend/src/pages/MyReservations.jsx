@@ -4,7 +4,7 @@ import { useToast } from '../context/ToastContext.jsx'
 import { useStore } from '../hooks/useStore.js'
 import Modal from '../components/Modal.jsx'
 import { StatusBadge } from '../components/Badge.jsx'
-import { cancel } from '../data/mockStore.js'
+import { cancel } from '../data/remoteStore.js'
 import { formatDate, formatRange } from '../utils/time.js'
 
 const TABS = [['PENDING', 'Pending'], ['APPROVED', 'Approved'], ['HISTORY', 'History']]
@@ -16,14 +16,15 @@ export default function MyReservations() {
   const { user } = useAuth()
   const toast = useToast()
   const [tab, setTab] = useState('PENDING')
+  const [now] = useState(() => Date.now())
   const [toCancel, setToCancel] = useState(null)
 
   const mine = db.reservations.filter((r) => r.requesterId === user.uid)
   const list = (tab === 'HISTORY' ? mine.filter((r) => HISTORY.includes(r.status)) : mine.filter((r) => r.status === tab))
     .sort((a, b) => (tab === 'HISTORY' ? b.startMillis - a.startMillis : a.startMillis - b.startMillis))
 
-  function confirmCancel() {
-    const error = cancel(toCancel.reservationId, user, null)
+  async function confirmCancel() {
+    const error = await cancel(toCancel.reservationId, user, null)
     toast(error || 'Reservation cancelled.')
     setToCancel(null)
   }
@@ -45,7 +46,7 @@ export default function MyReservations() {
       ) : (
         <div className="list">
           {list.map((r) => {
-            const cancellable = (r.status === 'PENDING' || r.status === 'APPROVED') && Date.now() < r.startMillis
+            const cancellable = (r.status === 'PENDING' || r.status === 'APPROVED') && now < r.startMillis
             return (
               <div key={r.reservationId} className="card">
                 <StatusBadge status={r.status} />
