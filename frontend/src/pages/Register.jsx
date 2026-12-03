@@ -4,11 +4,10 @@ import { useAuth } from '../context/AuthContext.jsx'
 import { homeFor } from '../context/routes.js'
 import { PasswordField, SelectField, TextField } from '../components/Fields.jsx'
 import { orgsForRole } from '../data/organizations.js'
-import { register } from '../data/mockStore.js'
 import { formatId, isValidId } from '../utils/idNumber.js'
 
 export default function Register() {
-  const { user } = useAuth()
+  const { user, loading, registerAccount } = useAuth()
   const navigate = useNavigate()
   const [role, setRole] = useState('STUDENT')
   const [form, setForm] = useState({
@@ -17,6 +16,7 @@ export default function Register() {
   const [errors, setErrors] = useState({})
   const [error, setError] = useState('')
 
+  if (loading) return <p className="muted center">Checking your account…</p>
   if (user) return <Navigate to={homeFor(user)} replace />
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
@@ -27,7 +27,7 @@ export default function Register() {
     setForm((f) => ({ ...f, organization: '' }))
   }
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
     setError('')
     const next = {}
@@ -40,8 +40,8 @@ export default function Register() {
     setErrors(next)
     if (Object.keys(next).length) return
 
-    const failure = register({ ...form, role })
-    if (failure) return setError(failure)
+    const result = await registerAccount({ ...form, role })
+    if (result.error) return setError(result.error)
     navigate('/login', {
       replace: true,
       state: { notice: 'Registration sent. You can log in once the administrator verifies your ID.' },

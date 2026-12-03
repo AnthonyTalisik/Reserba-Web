@@ -1,33 +1,101 @@
-import { createContext, useContext, useState } from 'react'
-import * as store from '../data/mockStore.js'
-import { useStore } from '../hooks/useStore.js'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+} from 'firebase/auth'
+import { auth } from '../firebase.js'
+import { api, apiErrorMessage } from '../api/client.js'
+import { clearStore } from '../data/remoteStore.js'
 
-const KEY = 'reserba_uid'
 const AuthContext = createContext(null)
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => useContext(AuthContext)
 
 export function AuthProvider({ children }) {
-  useStore()
-  const [uid, setUid] = useState(() => {
-    try { return sessionStorage.getItem(KEY) } catch { return null }
-  })
-  const user = uid ? store.userById(uid) || null : null
+  const [user, setUser] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const registeringRef = useRef(false)
 
-  function login(email, password) {
-    const result = store.login(email, password)
-    if (result.user) {
-      try { sessionStorage.setItem(KEY, result.user.uid) } catch { /* ignore */ }
-      setUid(result.user.uid)
+  useEffect(() => onAuthStateChanged(auth, async (firebaseUser) => {
+    if (!firebaseUser) {
+      setUser(null)
+      clearStore()
+      setLoading(false)
+      return
     }
-    return result
+    if (registeringRef.current) {
+      setUser(null)
+      setLoading(false)
+      return
+    }
+    try {
+      const { data } = await api.get('/auth/me')
+      setUser(data)
+    } catch {
+      setUser(null)
+      await signOut(auth).catch(() => {})
+    } finally {
+      setLoading(false)
+    }
+  }), [])
+
+  async function login(email, password) {
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password)
+      const { data } = await api.get('/auth/me')
+      setUser(data)
+      return { user: data, error: null }
+    } catch (error) {
+      await signOut(auth).catch(() => {})
+      setUser(null)
+      return { user: null, error: apiErrorMessage(error) }
+    }
   }
 
-  function logout() {
-    try { sessionStorage.removeItem(KEY) } catch { /* ignore */ }
-    setUid(null)
+  async function registerAccount(profile) {
+    let credential
+    registeringRef.current = true
+    try {
+      credential = await createUserWithEmailAndPassword(auth, profile.email.trim(), profile.password)
+      const publicProfile = {
+        firstName: profile.firstName,
+        middleName: profile.middleName,
+        lastName: profile.lastName,
+        idNumber: profile.idNumber,
+        organization: profile.organization,
+        role: profile.role,
+      }
+      await api.post('/auth/register', publicProfile)
+      await signOut(auth)
+      setUser(null)
+      return { error: null }
+    } catch (error) {
+      if (credential?.user) await deleteUser(credential.user).catch(() => {})
+      setUser(null)
+      return { error: apiErrorMessage(error) }
+    } finally {
+      registeringRef.current = false
+    }
   }
 
-  return <AuthContext.Provider value={{ user, login, logout }}>{children}</AuthContext.Provider>
+  async function updateProfile(phoneNumber) {
+    try {
+      const { data } = await api.patch('/auth/me', { phoneNumber })
+      setUser(data)
+      return { user: data, error: null }
+    } catch (error) {
+      return { user: null, error: apiErrorMessage(error) }
+    }
+  }
+
+  async function logout() {
+    await signOut(auth)
+    setUser(null)
+  }
+
+  return <AuthContext.Provider value={{ user, loading, login, registerAccount, updateProfile, logout }}>{children}</AuthContext.Provider>
 }

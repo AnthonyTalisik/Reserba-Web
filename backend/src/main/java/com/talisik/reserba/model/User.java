@@ -1,13 +1,13 @@
 package com.talisik.reserba.model;
 
-/** Never returned directly (it holds the password hash); controllers return UserDto. */
+/** Account profile. Passwords are managed by Firebase Authentication and are never stored here. */
 public class User {
     public String uid;
     public String firstName;
     public String middleName = "";
     public String lastName;
     public String email;
-    public String passwordHash;
+    public String phoneNumber = "";
     public String role;          // STUDENT | FACULTY | ADMIN
     public String idNumber;      // 000-00000
     public String organization;

@@ -1,8 +1,15 @@
-import { useSyncExternalStore } from 'react'
-import { db, subscribe, getVersion } from '../data/mockStore.js'
+import { useEffect, useSyncExternalStore } from 'react'
+import { useAuth } from '../context/AuthContext.jsx'
+import { clearStore, db, refreshStore, subscribe, getVersion } from '../data/remoteStore.js'
 
-/** Call at the top of a page: the page re-renders whenever the mock data changes. */
+/** Loads the signed-in user's API-backed Firestore data and subscribes the page to updates. */
 export function useStore() {
   useSyncExternalStore(subscribe, getVersion)
+  const { user } = useAuth()
+  const userId = user?.uid
+  useEffect(() => {
+    if (userId) refreshStore().catch(() => {})
+    else clearStore()
+  }, [userId])
   return db
 }

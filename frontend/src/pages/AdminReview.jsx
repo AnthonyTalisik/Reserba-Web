@@ -9,27 +9,29 @@ import { StatusBadge } from '../components/Badge.jsx'
 import {
   approve, cancel, findApprovedConflict, findBlockConflict, overlappingPending, reject,
   reservationById, roomById,
-} from '../data/mockStore.js'
+} from '../data/remoteStore.js'
 import { CANCEL_RESERVATION, REJECT_REQUEST } from '../data/remarkSuggestions.js'
 import { formatDate, formatRange } from '../utils/time.js'
 
 /** Reservation Review (Admin): full details, conflict check result, approve or reject. */
 export default function AdminReview() {
-  useStore()
+  const db = useStore()
   const { user } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
   const { reservationId } = useParams()
   const [note, setNote] = useState('')
+  const [now] = useState(() => Date.now())
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState(null) // 'reject' | 'cancel' | null
 
   const r = reservationById(reservationId)
+  if (!r && !db.loaded) return <p className="muted center">Loading request…</p>
   if (!r) return <Navigate to="/admin/requests" replace />
   const room = roomById(r.roomId)
 
   const pending = r.status === 'PENDING'
-  const canCancel = r.status === 'APPROVED' && Date.now() < r.startMillis
+  const canCancel = r.status === 'APPROVED' && now < r.startMillis
 
   // Conflict check result (BR-01, BR-10)
   let check = null
@@ -53,22 +55,22 @@ export default function AdminReview() {
   }
   const others = pending ? overlappingPending(r) : []
 
-  function doApprove() {
-    const failure = approve(r.reservationId, note, user)
+  async function doApprove() {
+    const failure = await approve(r.reservationId, note)
     if (failure) return setError(failure)
     toast('Approved. Overlapping pending requests were rejected.')
     navigate('/admin/requests')
   }
 
-  function doReject(remarks) {
-    const failure = reject(r.reservationId, remarks, user)
+  async function doReject(remarks) {
+    const failure = await reject(r.reservationId, remarks)
     if (failure) { setDialog(null); return setError(failure) }
     toast('Request rejected.')
     navigate('/admin/requests')
   }
 
-  function doCancel(reason) {
-    const failure = cancel(r.reservationId, user, reason)
+  async function doCancel(reason) {
+    const failure = await cancel(r.reservationId, user, reason)
     if (failure) { setDialog(null); return setError(failure) }
     toast('Reservation cancelled. The slot is available again.')
     navigate('/admin/requests')

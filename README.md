@@ -27,9 +27,9 @@ Schools run on shared rooms, and booking them usually means paper forms, group c
 
 | Feature | What it does |
 |---|---|
-| **Account registration** | Validates required fields, ID format `000-00000`, email and password length. Blocks duplicate emails and ID numbers. Passwords are hashed (PBKDF2-SHA256 with a random salt). Roles: Student or Faculty. |
+| **Account registration** | Firebase Authentication manages email and password. Firestore stores the profile, ID number, role and verification status. Roles: Student or Faculty. |
 | **Admin verification** | New accounts start as *Pending*. The administrator approves or rejects them (with remarks) before they can log in. |
-| **Login / Logout** | Checks registered credentials, shows clear error messages, issues a session token (8 hours). Logout revokes the token on the server. |
+| **Login / Logout** | Firebase Authentication signs users in. Spring Boot verifies Firebase ID tokens on protected API requests. |
 | **Role-based dashboards** | Student, Faculty and Administrator each get their own dashboard, redirect after login and menu. |
 | **Access control** | Frontend route guards **and** backend checks: no token gives `401`, a non-admin on `/api/admin/**` gives `403`. |
 
@@ -39,8 +39,8 @@ Schools run on shared rooms, and booking them usually means paper forms, group c
 
 - **Frontend:** React + Vite (`frontend/`)
 - **Backend:** Spring Boot, Java 21 (`backend/`)
-- **Database:** Firebase Firestore (collections: `users`, `rooms`, `reservations`, `blocks`, `notifications`)
-- **Docs:** `docs/API.md` lists every endpoint, `docs/FIREBASE_SETUP.md` covers Firebase
+- **Database:** Firebase Firestore (`users`, `rooms`, `reservations`, `blockedDates`, `notifications`)
+- **Authentication:** Firebase Authentication (Email/Password)
 
 ## ▶️ Run it locally
 
@@ -55,23 +55,16 @@ cd Reserba-Web
 
 ### 2. Configure the backend
 
-Edit `backend/src/main/resources/application.properties`:
+Set the service-account file path in the same PowerShell terminal where you will run the backend.
+Keep the JSON file outside the repository and never commit or share it:
 
-```properties
-# Where data is stored: "firestore" (database) or leave out for temporary in-memory storage
-reserba.storage=firestore
-
-# The administrator account, created automatically on first start
-reserba.admin.email=admin@reserba.edu
-reserba.admin.password=admin123
-
-# Keep false: no sample users or bookings
-reserba.seed-demo-data=false
+```powershell
+$env:GOOGLE_APPLICATION_CREDENTIALS = 'C:\secure\reserba-service-account.json'
+$env:FIREBASE_PROJECT_ID = 'reserba-web'
 ```
 
-**Firebase:** follow `docs/FIREBASE_SETUP.md`, then save your service-account key as
-`backend/src/main/resources/firebase-service-account.json`.
-This file is a secret and is listed in `.gitignore`. **Never commit it.**
+Replace the example path with your downloaded service-account file path. The web config belongs in
+`frontend/.env.local`; it is separate from this private server credential.
 
 ### 3. Start the backend (terminal 1)
 
@@ -92,22 +85,19 @@ npm run dev
 
 Open http://localhost:5173.
 
-### 5. Try it
+### 5. Seed demo data and verify storage
 
-1. Click **Create an account** and register a student, then a faculty member.
-2. Log in as the administrator (email and password from `application.properties`), open **Verify**, and approve both accounts.
-3. Log in as each user and see their own dashboard.
+The old mock-store demo accounts and sample records can be imported once by setting
+`FIREBASE_DEMO_SEED_ENABLED=true` in the backend terminal before starting Spring Boot. Remove the
+variable after the import. The seeder only adds missing Firestore documents.
 
-### Test accounts
+1. Register a test account in the website. Firebase Console → **Authentication → Users** should show it.
+2. Firestore → **Data** should show a `users` document with the same Firebase UID and the starter `rooms` documents. Passwords are kept in Firebase Authentication, not in Firestore.
+3. The imported demo administrator is already active. Use **Manage rooms** or **Verify accounts** to explore the admin workflows.
+4. Register a second test account. As admin, approve it in **Verify accounts**. Then create a reservation and check the `reservations` and `notifications` collections.
+5. Restart the backend and refresh the app. The Firestore documents should remain.
 
-| Role | Email | Password |
-|---|---|---|
-| Admin | `admin@reserba.edu` | `admin123` |
-| Student | register in the app, then approve as admin | your choice |
-| Faculty | register in the app, then approve as admin | your choice |
-
-> Without `reserba.storage=firestore`, data is kept in memory and is lost when the backend restarts.
-> Login sessions are always kept in memory, so restarting the backend logs everyone out.
+Firestore stays in Production mode; the website talks to Spring Boot, and the backend uses its service account to access the collections. The current service serializes requests for one backend process, which suits local development. A multi-instance production deployment should move booking updates to Firestore transactions.
 
 ## 📁 Project structure
 
